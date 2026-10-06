@@ -127,6 +127,7 @@ import logging
 import os
 import re
 import struct
+import weakref
 
 from botocore.compat import ETree, XMLParseError
 from botocore.eventstream import EventStream, NoInitialResponseError
@@ -142,6 +143,12 @@ from botocore.utils import (
 LOG = logging.getLogger(__name__)
 
 DEFAULT_TIMESTAMP_PARSER = parse_timestamp
+
+# Per-shape parsing plans, keyed by shape and then by parser class. Shapes
+# live as long as their operation model, so plans are built once per shape
+# rather than once per response.
+_JSON_STRUCTURE_PLANS = weakref.WeakKeyDictionary()
+_TAGGED_UNION_MEMBER_NAMES = weakref.WeakKeyDictionary()
 
 
 class ResponseParserFactory:
@@ -341,23 +348,36 @@ class ResponseParser:
         )
 
     def _parse_shape(self, shape, node):
-        handler = getattr(
-            self, f'_handle_{shape.type_name}', self._default_handle
-        )
-        return handler(shape, node)
+        return self._shape_handler(shape.type_name)(self, shape, node)
+
+    @classmethod
+    def _shape_handler(cls, type_name):
+        # Unbound handler for a shape type, resolved once per parser class.
+        handlers = cls.__dict__.get('_shape_handlers')
+        if handlers is None:
+            handlers = {}
+            cls._shape_handlers = handlers
+        handler = handlers.get(type_name)
+        if handler is None:
+            handler = getattr(
+                cls, f'_handle_{type_name}', cls._default_handle
+            )
+            handlers[type_name] = handler
+        return handler
 
     def _handle_list(self, shape, node):
         # Enough implementations share list serialization that it's moved
         # up here in the base class.
         parsed = []
         member_shape = shape.member
+        handler = self._shape_handler(member_shape.type_name)
         for item in node:
             # Treat all lists as sparse during parsing to safely handle null
             # elements that may be present in service responses.
             if item is None:
                 parsed.append(None)
             else:
-                parsed.append(self._parse_shape(member_shape, item))
+                parsed.append(handler(self, member_shape, item))
         return parsed
 
     def _default_handle(self, shape, value):
@@ -373,22 +393,26 @@ class ResponseParser:
 
     def _has_unknown_tagged_union_member(self, shape, value):
         if shape.is_tagged_union:
-            cleaned_value = value.copy()
-            cleaned_value.pop("__type", None)
-            cleaned_value = {
-                k: v for k, v in cleaned_value.items() if v is not None
-            }
-            if len(cleaned_value) != 1:
+            tag = None
+            set_members = 0
+            for key, member_value in value.items():
+                if key != "__type" and member_value is not None:
+                    if tag is None:
+                        tag = key
+                    set_members += 1
+            if set_members != 1:
                 error_msg = (
                     "Invalid service response: %s must have one and only "
                     "one member set."
                 )
                 raise ResponseParserError(error_msg % shape.name)
-            tag = self._get_first_key(cleaned_value)
-            serialized_member_names = [
-                shape.members[member].serialization.get('name', member)
-                for member in shape.members
-            ]
+            serialized_member_names = _TAGGED_UNION_MEMBER_NAMES.get(shape)
+            if serialized_member_names is None:
+                serialized_member_names = frozenset(
+                    shape.members[member].serialization.get('name', member)
+                    for member in shape.members
+                )
+                _TAGGED_UNION_MEMBER_NAMES[shape] = serialized_member_names
             if tag not in serialized_member_names:
                 LOG.info(
                     "Received a tagged union response with member unknown to client: %s. "
@@ -688,7 +712,6 @@ class BaseJSONParser(ResponseParser):
         if shape.is_document_type:
             final_parsed = value
         else:
-            member_shapes = shape.members
             if value is None:
                 # If the comes across the wire as "null" (None in python),
                 # we should be returning this unchanged, instead of as an
@@ -698,23 +721,49 @@ class BaseJSONParser(ResponseParser):
             if self._has_unknown_tagged_union_member(shape, value):
                 tag = self._get_first_key(value)
                 return self._handle_unknown_tagged_union_member(tag)
-            for member_name in member_shapes:
-                member_shape = member_shapes[member_name]
-                json_name = member_shape.serialization.get('name', member_name)
-                raw_value = value.get(json_name)
+            get = value.get
+            for member_name, json_name, member_shape, handler in (
+                self._structure_plan(shape)
+            ):
+                raw_value = get(json_name)
                 if raw_value is not None:
-                    final_parsed[member_name] = self._parse_shape(
-                        member_shapes[member_name], raw_value
+                    final_parsed[member_name] = handler(
+                        self, member_shape, raw_value
                     )
         return final_parsed
+
+    def _structure_plan(self, shape):
+        # (member name, wire name, member shape, handler) for each member,
+        # in model order.
+        plans = _JSON_STRUCTURE_PLANS.get(shape)
+        if plans is None:
+            plans = {}
+            _JSON_STRUCTURE_PLANS[shape] = plans
+        cls = type(self)
+        plan = plans.get(cls)
+        if plan is None:
+            member_shapes = shape.members
+            plan = tuple(
+                (
+                    member_name,
+                    member_shape.serialization.get('name', member_name),
+                    member_shape,
+                    cls._shape_handler(member_shape.type_name),
+                )
+                for member_name, member_shape in member_shapes.items()
+            )
+            plans[cls] = plan
+        return plan
 
     def _handle_map(self, shape, value):
         parsed = {}
         key_shape = shape.key
         value_shape = shape.value
+        key_handler = self._shape_handler(key_shape.type_name)
+        value_handler = self._shape_handler(value_shape.type_name)
         for key, value in value.items():
-            actual_key = self._parse_shape(key_shape, key)
-            actual_value = self._parse_shape(value_shape, value)
+            actual_key = key_handler(self, key_shape, key)
+            actual_value = value_handler(self, value_shape, value)
             parsed[actual_key] = actual_value
         return parsed
 

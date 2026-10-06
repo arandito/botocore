@@ -459,12 +459,24 @@ class JSONSerializer(Serializer):
         return serialized
 
     def _serialize(self, serialized, value, shape, key=None):
-        method = getattr(
-            self,
-            f'_serialize_type_{shape.type_name}',
-            self._default_serialize,
+        self._type_serializer(shape.type_name)(
+            self, serialized, value, shape, key
         )
-        method(serialized, value, shape, key)
+
+    @classmethod
+    def _type_serializer(cls, type_name):
+        # Unbound serializer for a shape type, resolved once per class.
+        methods = cls.__dict__.get('_type_serializers')
+        if methods is None:
+            methods = {}
+            cls._type_serializers = methods
+        method = methods.get(type_name)
+        if method is None:
+            method = getattr(
+                cls, f'_serialize_type_{type_name}', cls._default_serialize
+            )
+            methods[type_name] = method
+        return method
 
     def _serialize_type_structure(self, serialized, value, shape, key):
         if shape.is_document_type:
@@ -480,31 +492,38 @@ class JSONSerializer(Serializer):
                 serialized[key] = new_serialized
                 serialized = new_serialized
             members = shape.members
+            type_serializer = self._type_serializer
             for member_key, member_value in value.items():
                 member_shape = members[member_key]
-                if 'name' in member_shape.serialization:
-                    member_key = member_shape.serialization['name']
-                self._serialize(
-                    serialized, member_value, member_shape, member_key
+                serialization = member_shape.serialization
+                if 'name' in serialization:
+                    member_key = serialization['name']
+                type_serializer(member_shape.type_name)(
+                    self, serialized, member_value, member_shape, member_key
                 )
 
     def _serialize_type_map(self, serialized, value, shape, key):
         map_obj = self.MAP_TYPE()
         serialized[key] = map_obj
+        value_shape = shape.value
+        method = self._type_serializer(value_shape.type_name)
         for sub_key, sub_value in value.items():
-            self._serialize(map_obj, sub_value, shape.value, sub_key)
+            method(self, map_obj, sub_value, value_shape, sub_key)
 
     def _serialize_type_list(self, serialized, value, shape, key):
         list_obj = []
         serialized[key] = list_obj
+        member_shape = shape.member
+        method = self._type_serializer(member_shape.type_name)
+        # The JSON list serialization is the only case where we aren't
+        # setting a key on a dict.  We handle this by using
+        # a __current__ key on a wrapper dict to serialize each
+        # list item before appending it to the serialized list. The value
+        # is taken out right away, so one wrapper serves every item.
+        wrapper = {}
         for list_item in value:
-            wrapper = {}
-            # The JSON list serialization is the only case where we aren't
-            # setting a key on a dict.  We handle this by using
-            # a __current__ key on a wrapper dict to serialize each
-            # list item before appending it to the serialized list.
-            self._serialize(wrapper, list_item, shape.member, "__current__")
-            list_obj.append(wrapper["__current__"])
+            method(self, wrapper, list_item, member_shape, "__current__")
+            list_obj.append(wrapper.pop("__current__"))
 
     def _default_serialize(self, serialized, value, shape, key):
         serialized[key] = value

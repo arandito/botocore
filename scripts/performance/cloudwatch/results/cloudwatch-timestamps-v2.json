@@ -1,0 +1,71 @@
+{
+  "botocore": "/home/ec2-user/code/venvs/timestamps-v2/lib/python3.14/site-packages/botocore/__init__.py",
+  "cases": {
+    "json_PutMetricData_M": {
+      "mean_ns_median_of_rounds": 75317,
+      "round_means_ns": [
+        76496,
+        75757,
+        74747,
+        75317,
+        75120
+      ],
+      "output_fingerprint": "0b350dab892d7df6"
+    },
+    "json_GetMetricData_M": {
+      "mean_ns_median_of_rounds": 67084,
+      "round_means_ns": [
+        67724,
+        66851,
+        67789,
+        67084,
+        66329
+      ],
+      "output_fingerprint": "ad9845cbe0c57eb3"
+    },
+    "json_GetMetricDataResponse_M": {
+      "mean_ns_median_of_rounds": 75296,
+      "round_means_ns": [
+        75219,
+        75554,
+        75550,
+        75296,
+        75065
+      ],
+      "output_fingerprint": "133b14fcd56edf20"
+    },
+    "cbor_PutMetricData_M": {
+      "mean_ns_median_of_rounds": 111615,
+      "round_means_ns": [
+        110924,
+        113709,
+        111099,
+        111615,
+        112903
+      ],
+      "output_fingerprint": "d426ac1860045402"
+    },
+    "cbor_GetMetricData_M": {
+      "mean_ns_median_of_rounds": 112652,
+      "round_means_ns": [
+        111267,
+        112652,
+        113276,
+        111669,
+        113911
+      ],
+      "output_fingerprint": "dd00e72afb6c0005"
+    },
+    "cbor_GetMetricDataResponse_M": {
+      "mean_ns_median_of_rounds": 161868,
+      "round_means_ns": [
+        161726,
+        160999,
+        163741,
+        162861,
+        161868
+      ],
+      "output_fingerprint": "133b14fcd56edf20"
+    }
+  }
+}

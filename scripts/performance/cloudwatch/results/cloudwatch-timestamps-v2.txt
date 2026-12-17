@@ -1,0 +1,6 @@
+json_PutMetricData_M                 75.3 us  fp 0b350dab892d7df6
+json_GetMetricData_M                 67.1 us  fp ad9845cbe0c57eb3
+json_GetMetricDataResponse_M         75.3 us  fp 133b14fcd56edf20
+cbor_PutMetricData_M                111.6 us  fp d426ac1860045402
+cbor_GetMetricData_M                112.7 us  fp dd00e72afb6c0005
+cbor_GetMetricDataResponse_M        161.9 us  fp 133b14fcd56edf20
